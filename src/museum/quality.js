@@ -58,3 +58,21 @@ export class FpsGuard {
     if (this.slow >= 3) { this.slow = 0; this.onDrop(fps); }
   }
 }
+
+// Adaptive resolution inside one visit: lowers the render resolution when frames run slow and
+// raises it again once there is headroom. Never goes below one rendered pixel per CSS pixel.
+export class DynRes {
+  constructor(basePr) { this.min = Math.min(1, 1 / Math.max(1, basePr)); this.scale = 1; this.acc = 0; this.n = 0; this.good = 0; }
+  reset() { this.acc = 0; this.n = 0; this.good = 0; }
+  // dt: real seconds since the previous frame. Returns the scale to render at.
+  tick(dt) {
+    if (dt > 0.25) { this.reset(); return this.scale; } // tab switch or a long load: not a frame-rate signal
+    this.acc += dt; this.n++;
+    if (this.acc < 2) return this.scale;
+    const fps = this.n / this.acc; this.acc = 0; this.n = 0;
+    if (fps < 45 && this.scale > this.min) { this.scale = Math.max(this.min, +(this.scale - 0.15).toFixed(2)); this.good = 0; }
+    else if (fps > 57 && this.scale < 1) { if (++this.good >= 2) { this.scale = Math.min(1, +(this.scale + 0.1).toFixed(2)); this.good = 0; } }
+    else this.good = 0;
+    return this.scale;
+  }
+}
