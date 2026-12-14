@@ -54,6 +54,12 @@ export class Post {
     else if (this.q.aa === "fxaa") { const f = new ShaderPass(FXAAShader); f.material.uniforms.resolution.value.set(1 / (w * R.getPixelRatio()), 1 / (h * R.getPixelRatio())); c.addPass(f); this.fxaa = f; }
     this.composer = c;
   }
+  // Render resolution as a fraction of the tier's pixel ratio (the waiting page and adaptive resolution use it)
+  setScale(s) {
+    const pr = Math.max(0.5, Math.min(devicePixelRatio || 1, this.q.pixelRatio) * s);
+    if (Math.abs(pr - this.R.getPixelRatio()) < 0.01) return;
+    this.R.setPixelRatio(pr); this.composer?.setPixelRatio(pr); this.resize(innerWidth, innerHeight);
+  }
   resize(w, h) {
     this.R.setSize(w, h, false);
     if (this.composer) { this.composer.setSize(w, h); if (this.fxaa) this.fxaa.material.uniforms.resolution.value.set(1 / (w * this.R.getPixelRatio()), 1 / (h * this.R.getPixelRatio())); }

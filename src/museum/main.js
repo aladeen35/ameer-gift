@@ -3,7 +3,7 @@
 import "./museum.css";
 import * as THREE from "three";
 import { T, OPT, makeI18n } from "./i18n.js";
-import { detectTier, PRESETS, saveTier, FpsGuard } from "./quality.js";
+import { detectTier, PRESETS, saveTier, FpsGuard, DynRes } from "./quality.js";
 import { makeRenderer, makeEnvironment, Post } from "./render.js";
 import { buildHall, layout, makeFrames, hangPainting, TEMPLATES, RW, RD, RH } from "./hall.js";
 import { buildEntrance } from "./entrance.js";
@@ -11,6 +11,7 @@ import { AvatarLib, Avatar } from "./avatars.js";
 import { demoPhotos, paintCanvas, setEmptyText } from "./demoArt.js";
 import { canvasTex, dedicationCanvas, plaqueCanvas } from "./textures.js";
 import { Sound } from "./audio.js";
+import { mergeStatic } from "./merge.js";
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -34,6 +35,8 @@ const post = new Post(R, Q);
 const sound = new Sound();
 const lib = new AvatarLib(BASE);
 const clock = new THREE.Timer(); clock.connect?.(document);
+const dynRes = new DynRes(Math.min(devicePixelRatio || 1, Q.pixelRatio));
+let lastFrameAt = 0, lastDrawAt = 0;
 const fpsGuard = new FpsGuard(fps => {
   if (!tierInfo.auto || tier === "low") return;
   const next = tier === "high" ? "medium" : "low"; saveTier(next); fpsGuard.enabled = false;
@@ -242,6 +245,8 @@ async function buildWorld() {
   if (sceneHall) { sceneHall.traverse(o => { if (o.isMesh) { o.geometry?.dispose(); } }); }
   sceneHall = new THREE.Scene(); sceneHall.environment = env; sceneHall.environmentIntensity = 0.45;
   hall = buildHall({ scene: sceneHall, tpl: S.tpl, sideRoom: S.sideRoom, quality: Q, renderer: R, logoUrl: S.logo || "logo-full-clear.png" });
+  // one draw call per material for the static architecture (?merge=0 keeps every mesh, for comparison)
+  if (params.get("merge") !== "0") { const m = mergeStatic(hall.root, [hall.ded.mesh, ...hall.bulbs, hall.logo?.mesh]); console.info(`hall meshes ${m.before} -> ${m.after}`); }
   frames = makeFrames(hall.root, hall.gold);
   S.arts = []; S.nearArt = null;
   entrance = buildEntrance({ C: hall.C, quality: Q, title: museumTitle() }); entrance.scene.environment = env; entrance.scene.environmentIntensity = 0.5;
@@ -635,10 +640,14 @@ addEventListener("resize", resize);
 function frame() {
   requestAnimationFrame(frame);
   clock.update(); const dt = Math.min(clock.getDelta(), 0.05); if (S.mode === "load" && !sceneHall) return;
-  fpsGuard.tick(dt);
-  if (S.mode === "shot") { post.render(sceneHall, camHall); return; }
+  const now = performance.now(); const realDt = (now - (lastFrameAt || now)) / 1000; lastFrameAt = now;
+  if (S.mode === "shot") { post.setScale(1); post.render(sceneHall, camHall); return; }
   if (S.mode === "soon" || S.mode === "pin" || S.mode === "msg" || S.mode === "load") {
-    const tt = performance.now() / 1000; const m = reduceMotion() ? 0 : 1;
+    // behind the blur: a slowly drifting camera at low resolution and ~30 fps looks the same and costs a fraction
+    const blurred = document.body.classList.contains("blurred"); post.setScale(blurred ? 0.5 : 1); dynRes.reset();
+    if (blurred && now - lastDrawAt < 30) { if (S.mode === "soon") tickSoon(); return; }
+    lastDrawAt = now;
+    const tt = now / 1000; const m = reduceMotion() ? 0 : 1;
     camHall.position.set(Math.sin(tt * 0.07) * 3 * m, 2.2 + Math.sin(tt * 0.11) * 0.15 * m, 7.8 + Math.cos(tt * 0.05) * 1.4 * m); camHall.lookAt(Math.sin(tt * 0.05) * 0.8 * m, 1.9, -9);
     if (S.mode === "soon") tickSoon();
     post.render(sceneHall, camHall); return;
@@ -659,7 +668,11 @@ function frame() {
   } else if (S.mode === "museum" && my) {
     if (!S.openArt) stepMuseum(dt); else my.update(dt, { speed: 0, sitting: P.sitting });
     updateGhosts(dt);
+    // the painting viewer covers the whole screen: keep the world ticking but skip drawing it
+    if (S.openArt && !$("#viewer").classList.contains("hidden")) { dynRes.reset(); return; }
   }
+  fpsGuard.tick(dt);
+  post.setScale(dynRes.tick(realDt));
   post.render(scene, camera);
 }
 
